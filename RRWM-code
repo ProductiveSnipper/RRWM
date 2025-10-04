@@ -1,0 +1,174 @@
+
+#- Packages Needed
+
+library(systemfonts)
+library(tidyverse)
+library(dplyr)
+library(cowplot)
+library(patchwork)
+library(readr)
+library(modelsummary)
+install.packages("gtsummary")
+library(gtsummary)
+remove.packages("gtsummary")
+
+## Research Question(s)
+# Do FB renters pay more for childcare vs. native born renters?
+# What factors are associated with childcare costs for Canadians?
+
+
+# Steps
+#
+#1. Identify the Variables of interest 
+#
+# variables of interest
+
+# IMMSTAT - Immigrant Status, 1 - Non-Immigrants, 2-Immigrants, 3-Non-permanent residents
+# HDGREE - Highest certificate, diploma or degree
+# ChldC: Income: Child care expenses paid
+# WRKACT - Labour: Work Activity
+# PKIDS: Indicator of whether any children are present in census family
+# SEX: Sex
+# TotInc_AT: Income: After-tax income
+
+
+#2. Upload the CSV
+#
+library(readr)
+census <- read_csv("CAND3 Data/Census 2016/pumf-98M0001-E-2016-individuals_F1.csv")
+View(census)
+
+#3. Rename all variables
+
+census_small <- census |> 
+  rename( img= IMMSTAT,
+          high_edu = HDGREE,
+          child_care = ChldC,
+          kids_any = PKIDS,
+          work_hrs =  WRKACT,
+          sex = Sex ,
+          aft_tax = TotInc_AT,
+          marital = MarStH,
+          id = PPSORT) |> 
+  select(id, img, high_edu, child_care,
+         kids_any, aft_tax, sex, work_hrs, marital)
+
+
+#3. Identify analytical group
+# Must have children (PKIDS >_ 1), and not be missing on any variable
+
+census_small <- census_small |> filter(kids_any>0 & kids_any !=9)
+
+
+#4. Clean variables of interest
+
+
+#demographic variables: sex, high_edu, img, kids_any
+#work: work_hrs, aft_tax
+#housing: marital
+#outcome: child_care
+
+#sex
+census_small$sex <- ifelse(census_small$sex == 1, "Female", "Male")
+unique(census_small$sex)
+
+#edu
+census_small <- census_small |> 
+  mutate(edu_status = case_when(
+    high_edu >= 1 & high_edu <= 4 ~ "No College",
+    high_edu >= 5 & high_edu <= 8 ~ "Some College",
+    high_edu >= 9 & high_edu <= 13 ~ "College or More",
+    TRUE ~ NA_character_ # Handles any other unexpected numeric values
+  ))
+
+#img
+summary(census_small$img)
+census_small$img <- ifelse(census_small$img == 1, "Non-Img", 
+                           ifelse(census_small$img == 2, "Img", 
+                           ifelse(census_small$img == 3, "Img", NA)))
+
+unique(census_small$img)
+
+#any_kids
+unique(census_small$kids_any)
+
+#work_hours
+
+census_small <- census_small |> 
+  mutate(work_status = case_when(
+    work_hrs == 3 | work_hrs == 5 | work_hrs == 7 | work_hrs == 9 | work_hrs == 11 ~ "Employed (Fulltime)",
+    work_hrs == 4 | work_hrs == 6 | work_hrs == 8 | work_hrs == 10 | work_hrs == 12 ~ "Employed (Partime)",
+    work_hrs == 1 | work_hrs == 2 ~ "Unemployed",
+    TRUE ~ NA_character_ # Handles any other unexpected numeric values
+  ))
+unique(census_small$work_status)
+
+
+#marital
+census_small <- census_small |> 
+  mutate(marital_status = case_when(
+    marital == 1 ~ "Single",
+    marital == 2 | marital == 3 ~ "Married or Cohabitating",
+    marital >= 4 ~ "Other",
+    TRUE ~ NA_character_ # Handles any other unexpected numeric values
+  ))
+
+unique(census_small$marital_status)
+
+#aft_tax (income)
+
+summary(census_small$aft_tax)
+
+census_small$aft_tax <- ifelse(census_small$aft_tax >= 88888888, NA, census_small$aft_tax)
+
+#child_care
+summary(census_small$child_care)
+census_small$child_care <- ifelse(census_small$child_care >= 88888888, NA, census_small$child_care)
+
+
+summary(census_small$child_care)
+
+#4. Create final dataset with no NA's
+
+final_census <- census_small |> 
+  select(id, img, child_care, sex, edu_status, marital_status, work_status, kids_any, aft_tax) |> 
+  drop_na()
+
+
+#5. Create descriptive statistics
+
+
+final_census |> 
+  select(-id) |> 
+  tbl_summary(by = img) |> 
+  add_p()
+
+
+#6. Produce a regression result
+
+m1 <- lm(child_care ~ img + sex + edu_status, data = final_census)
+summary(m1)
+
+m2 <- lm(child_care ~ img + sex + edu_status + marital_status, data = final_census)
+summary(m2)
+
+m3 <- lm(child_care ~ img + sex + edu_status + marital_status + aft_tax, data = final_census)
+summary(m3)
+
+models <- list(
+  "(1)" = m1,
+  "(2)" = m2,
+  "(3)" = m3
+)
+
+titletable1 <- 'Table 1—Regression Results'
+cm = c('imgNon-Img' = 'Immigration Status (ref. non-img)')
+
+msummary(models,
+         stars  = c('*' = .1, '**' = 0.05, '***' = .01),
+         estimate = "{estimate}",
+         statistic = "[{std.error}]{stars}",
+         gof_omit = 'AIC|BIC|RMSE|Within|Std.Errors|FE',
+         title = titletable1 #,
+         # coef_map = cm
+         )
